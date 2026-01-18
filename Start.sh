@@ -2,66 +2,118 @@
 set -e
 
 # ------------------------------------------------------------
-# General Desktop Config Generator (Pre-GitHub Push)
+# Universal bootc Hyprland OS Bootstrapper
 # ------------------------------------------------------------
-# Generates a COMPLETE, neutral desktop config
-# inside ./config for bootc-based images.
-# ------------------------------------------------------------
-
-echo "🧱 Generating general-purpose desktop configuration..."
-
-BASE_DIR="config"
-
-mkdir -p \
-  "$BASE_DIR/hypr" \
-  "$BASE_DIR/waybar" \
-  "$BASE_DIR/fish" \
-  "$BASE_DIR/alacritty"
-
-# ------------------------------------------------------------
-# Hyprland (General Desktop)
+# Generates a complete bootc repo with configs, Containerfile,
+# and GitHub Actions workflow in a single shot.
 # ------------------------------------------------------------
 
-cat > "$BASE_DIR/hypr/hyprland.conf" <<'EOF'
-# ============================================================
-# General-Purpose Hyprland Configuration
-# ============================================================
+PROJECT="universal-bootc-hypr"
+echo "🚀 Creating Universal bootc Hyprland OS: $PROJECT"
 
+# Create project structure
+mkdir -p "$PROJECT"/{.github/workflows,config/{hypr,waybar,fish,alacritty}}
+cd "$PROJECT"
+
+# ------------------------------------------------------------
+# Containerfile
+# ------------------------------------------------------------
+cat > Containerfile <<'EOF'
+FROM quay.io/fedora/fedora-bootc:41
+
+LABEL ostree.bootable="true" \
+      bootc.version="1" \
+      org.opencontainers.image.title="Universal Hyprland bootc" \
+      org.opencontainers.image.description="General-purpose immutable Fedora Hyprland desktop"
+
+ENV LANG=en_US.UTF-8
+ENV LC_ALL=en_US.UTF-8
+
+# 1. Firmware & hardware support
+RUN dnf install -y \
+    linux-firmware \
+    pciutils \
+    usbutils \
+    && dnf clean all
+
+# 2. Core system services
+RUN dnf install -y \
+    NetworkManager \
+    bluez \
+    tlp \
+    seatd \
+    polkit \
+    polkit-gnome \
+    xorg-x11-server-Xwayland \
+    xdg-user-dirs \
+    flatpak \
+    xdg-desktop-portal \
+    blueman \
+    && dnf clean all
+
+# Enable services
+RUN systemctl enable \
+    NetworkManager \
+    bluetooth \
+    tlp \
+    seatd
+
+# 3. GUI Layer (Hyprland)
+RUN dnf install -y \
+    hyprland \
+    xdg-desktop-portal-hyprland \
+    waybar \
+    rofi-wayland \
+    dunst \
+    swww \
+    alacritty \
+    sddm \
+    && dnf clean all
+
+# Enable SDDM and set default graphical target
+RUN systemctl enable sddm \
+    && systemctl set-default graphical.target
+
+# Wayland session entry
+RUN mkdir -p /usr/share/wayland-sessions && \
+    echo -e "[Desktop Entry]\nName=Hyprland\nExec=Hyprland\nType=Application" \
+    > /usr/share/wayland-sessions/hyprland.desktop
+
+# 4. Host tools
+RUN dnf install -y \
+    podman \
+    distrobox \
+    git \
+    just \
+    fish \
+    neovim \
+    && dnf clean all
+
+# 5. User defaults
+COPY config/ /etc/skel/.config/
+RUN chmod -R 755 /etc/skel/.config
+RUN echo '%wheel ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/wheel
+EOF
+
+# ------------------------------------------------------------
+# Hyprland config
+# ------------------------------------------------------------
+cat > config/hypr/hyprland.conf <<'EOF'
 monitor=,preferred,auto,1
 
-# Autostart essentials
+# Autostart essential apps
 exec-once = waybar
 exec-once = swww init
-exec-once = nm-applet
 exec-once = blueman-applet
-exec-once = /usr/libexec/polkit-gnome-authentication-agent-1
 
 # Environment
 $terminal = alacritty
 $menu = rofi -show drun
 
-# Input defaults
-input {
-  kb_layout = us
-  follow_mouse = 1
-}
-
-# Layout defaults
-general {
-  gaps_in = 5
-  gaps_out = 10
-  border_size = 2
-}
-
-master {
-  new_is_master = true
-}
-
-# Keybindings (Standard Desktop)
+# Keybindings
 bind = SUPER, Return, exec, $terminal
 bind = SUPER, R, exec, $menu
 bind = SUPER, Q, killactive
-bind = SUPER, F, fullscreen
 bind = SUPER, M, exit
 
 # Workspace switching
@@ -71,33 +123,32 @@ bind = SUPER, 3, workspace, 3
 bind = SUPER, 4, workspace, 4
 bind = SUPER, 5, workspace, 5
 
-# Move windows
+# Window movement
 bind = SUPER SHIFT, 1, movetoworkspace, 1
 bind = SUPER SHIFT, 2, movetoworkspace, 2
 bind = SUPER SHIFT, 3, movetoworkspace, 3
 bind = SUPER SHIFT, 4, movetoworkspace, 4
 bind = SUPER SHIFT, 5, movetoworkspace, 5
+
+# Layout defaults
+general { gaps_in = 5 gaps_out = 10 border_size = 2 }
+master { new_is_master = true }
 EOF
 
 # ------------------------------------------------------------
-# Waybar (Neutral Panel)
+# Waybar config
 # ------------------------------------------------------------
-
-cat > "$BASE_DIR/waybar/config" <<'EOF'
+cat > config/waybar/config <<'EOF'
 {
   "layer": "top",
-  "position": "top",
   "modules-left": ["hyprland/workspaces"],
   "modules-center": ["clock"],
   "modules-right": ["network", "bluetooth", "battery", "tray"],
-
-  "clock": {
-    "format": "{:%Y-%m-%d %H:%M}"
-  }
+  "clock": { "format": "{:%Y-%m-%d %H:%M}" }
 }
 EOF
 
-cat > "$BASE_DIR/waybar/style.css" <<'EOF'
+cat > config/waybar/style.css <<'EOF'
 * {
   font-family: Sans;
   font-size: 12px;
@@ -115,10 +166,9 @@ window#waybar {
 EOF
 
 # ------------------------------------------------------------
-# Fish Shell (Clean Defaults)
+# Fish shell config
 # ------------------------------------------------------------
-
-cat > "$BASE_DIR/fish/config.fish" <<'EOF'
+cat > config/fish/config.fish <<'EOF'
 # Disable greeting
 set -g fish_greeting
 
@@ -128,10 +178,9 @@ alias gs="git status"
 EOF
 
 # ------------------------------------------------------------
-# Alacritty (Neutral Terminal)
+# Alacritty config
 # ------------------------------------------------------------
-
-cat > "$BASE_DIR/alacritty/alacritty.toml" <<'EOF'
+cat > config/alacritty/alacritty.toml <<'EOF'
 [window]
 padding = { x = 8, y = 8 }
 decorations = "none"
@@ -144,8 +193,61 @@ family = "monospace"
 EOF
 
 # ------------------------------------------------------------
-# Done
+# GitHub Actions workflow
 # ------------------------------------------------------------
+cat > .github/workflows/build.yml <<'EOF'
+name: Build Universal bootc Image
 
-echo "✅ General desktop config generated under ./config"
-echo "👉 Review → git add config/ → git commit → git push"
+on:
+  push:
+    branches: [ main ]
+  schedule:
+    - cron: '0 0 * * 1'
+
+env:
+  IMAGE_NAME: universal-hypr-os
+  REGISTRY: ghcr.io/${{ github.repository_owner }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Login to GHCR
+        uses: redhat-actions/podman-login@v1
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build image
+        uses: redhat-actions/buildah-build@v2
+        with:
+          image: ${{ env.IMAGE_NAME }}
+          tags: latest
+          containerfiles: |
+            ./Containerfile
+
+      - name: Push image
+        uses: redhat-actions/push-to-registry@v2
+        with:
+          image: ${{ env.IMAGE_NAME }}
+          tags: latest
+          registry: ${{ env.REGISTRY }}
+EOF
+
+# ------------------------------------------------------------
+# Git init
+# ------------------------------------------------------------
+git init
+git branch -M main
+git add .
+git commit -m "Initial universal bootc Hyprland OS"
+
+echo "✅ Universal bootc Hyprland OS repo created!"
+echo "👉 cd $PROJECT → Review files → git push"
